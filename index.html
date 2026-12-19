@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#05060f">
+<title>Ghost Hunt - Finger Gun</title>
+<style>
+  html, body { margin:0; height:100%; background:#05060f; overflow:hidden; touch-action:none;
+    -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent;
+    font-family:-apple-system, system-ui, "Segoe UI", Roboto, sans-serif; color:#eaf6ff; }
+  #cam { position:absolute; width:2px; height:2px; opacity:0; pointer-events:none; }
+  #c { position:fixed; inset:0; display:block; }
+  #ov { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; padding:16px; box-sizing:border-box;
+    background:radial-gradient(ellipse at center, rgba(5,6,15,.35), rgba(5,6,15,.8)); }
+  #ov.hide { display:none; }
+  .card { max-width:520px; width:100%; text-align:center; padding:26px 26px 20px; border-radius:24px;
+    background:rgba(14,18,40,.78); border:1px solid rgba(124,255,178,.25);
+    box-shadow:0 0 60px rgba(124,255,178,.12), 0 20px 60px rgba(0,0,0,.5); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px); }
+  h1 { margin:0 0 4px; font-size:44px; letter-spacing:.06em; color:#7CFFB2; text-shadow:0 0 24px rgba(124,255,178,.55); }
+  .sub { margin:0 0 14px; color:#b9c8e6; font-size:17px; line-height:1.4; }
+  .stats { margin:6px 0 14px; font-size:20px; line-height:1.5; }
+  .stats b { color:#ffd24a; }
+  .tips { display:grid; gap:6px; text-align:left; font-size:15px; color:#cfe0ff; margin:0 0 16px; padding:12px 14px;
+    border-radius:14px; background:rgba(255,255,255,.05); }
+  button { font:inherit; font-size:19px; font-weight:700; border:0; border-radius:16px; padding:15px 22px; margin:5px 4px; cursor:pointer;
+    color:#eaf6ff; background:rgba(255,255,255,.12); min-width:200px; }
+  button.primary { color:#04130b; background:#7CFFB2; box-shadow:0 0 28px rgba(124,255,178,.45); }
+  button:active { transform:scale(.97); }
+  button:disabled { opacity:.5; }
+  .sens { display:flex; align-items:center; justify-content:center; gap:10px; margin-top:10px; font-size:14px; color:#9fb2d6; }
+  .sens input { width:170px; }
+  #msg { min-height:22px; margin:10px 0 0; font-size:14px; color:#ffb4a8; line-height:1.4; }
+  @media (max-height:520px) { h1{font-size:32px} .tips{display:none} .card{padding:16px} }
+  @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted autoplay></video>
+<canvas id="c"></canvas>
+
+<div id="ov"><div class="card">
+  <h1 id="ovTitle">GHOST HUNT</h1>
+  <p class="sub" id="ovSub">Make a finger gun with your hand. Point to aim, drop your thumb to fire.</p>
+  <div class="stats" id="ovStats"></div>
+  <div class="tips" id="ovTips">
+    <div>👻 Ghost +1 &nbsp; 🦇 Bat +2 (fast) &nbsp; ✨ Golden ghost +5 and +2s</div>
+    <div>🐈‍⬛ Black cats are friends: shooting one costs 3 points</div>
+    <div>🔫 6 bullets, then a short reload. Misses break your combo.</div>
+    <div>👆 You can also tap the screen with your other hand to fire.</div>
+  </div>
+  <button class="primary" id="btnCam">Start with camera</button>
+  <button id="btnTouch">Play with touch</button>
+  <div class="sens"><span>Click sensitivity</span><input type="range" id="sens" min="45" max="88" value="68"><span id="sensV"></span></div>
+  <p id="msg"></p>
+</div></div>
+
+<script type="module">
+// ---------- setup ----------
+const $ = id => document.getElementById(id);
+const cv = $('c'), ctx = cv.getContext('2d');
+const video = $('cam');
+const VISION_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
+const WASM_URL   = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
+const MODEL_URL  = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const ROUND = 60, MAG = 6;
+
+let W = 0, H = 0, DPR = 1, SC = 1;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight; SC = Math.min(W, H) / 700;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+addEventListener('resize', resize); resize();
+
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+};
+
+const G = {
+  mode: 'menu',            // menu | count | play | over
+  input: 'touch',          // camera | touch
+  score: 0, combo: 0, shots: 0, hits: 0, best: +store.get('ghosthunt_best', 0),
+  ammo: MAG, reloadT: 0, timeLeft: ROUND, countT: 0, spawnT: 0,
+  ents: [], parts: [], pops: [], shake: 0, flash: 0, shotFx: 0
+};
+
+// aim state
+const aim = { x: 0, y: 0, vis: false, seen: 0 };
+let aimHist = [];
+let hand = null;                      // 21 screen-space points of the latest hand
+let camReady = false, landmarker = null, stream = null;
+
+// ---------- audio ----------
+let actx = null, noiseBuf = null;
+function audioInit() {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === 'suspended') actx.resume();
+    if (!noiseBuf) {
+      noiseBuf = actx.createBuffer(1, actx.sampleRate * 0.4, actx.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+  } catch (e) {}
+}
+function tone(f, dur, type = 'sine', vol = 0.15, slideTo = 0, delay = 0) {
+  if (!actx) return;
+  const t = actx.currentTime + delay, o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+function noise(dur, vol = 0.2, freq = 1800) {
+  if (!actx || !noiseBuf) return;
+  const t = actx.currentTime, s = actx.createBufferSource(), g = actx.createGain(), f = actx.createBiquadFilter();
+  s.buffer = noiseBuf; f.type = 'lowpass'; f.frequency.setValueAtTime(freq, t); f.frequency.exponentialRampToValueAtTime(200, t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(f); f.connect(g); g.connect(actx.destination); s.start(t); s.stop(t + dur);
+}
+const sfx = {
+  shot()  { noise(0.18, 0.3, 3500); tone(260, 0.16, 'square', 0.12, 60); },
+  hit()   { tone(520, 0.1, 'triangle', 0.18, 880); tone(880, 0.12, 'sine', 0.12, 0, 0.06); },
+  gold()  { [660, 880, 1100, 1320].forEach((f, i) => tone(f, 0.14, 'triangle', 0.16, 0, i * 0.06)); },
+  bad()   { tone(160, 0.35, 'sawtooth', 0.18, 70); },
+  empty() { tone(1200, 0.03, 'square', 0.08); },
+  reload(){ tone(300, 0.06, 'square', 0.1); tone(450, 0.08, 'square', 0.1, 0, 0.12); },
+  tick()  { tone(700, 0.08, 'sine', 0.12); },
+  go()    { tone(1000, 0.25, 'sine', 0.15); },
+  end()   { [520, 420, 330, 260].forEach((f, i) => tone(f, 0.2, 'triangle', 0.16, 0, i * 0.12)); }
+};
+
+// ---------- camera + hand tracking ----------
+function setMsg(t) { $('msg').textContent = t || ''; }
+
+async function initCamera() {
+  if (camReady) return true;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    setMsg('The camera needs a secure (https) page. Open this game from its https address, not from a file.');
+    return false;
+  }
+  try {
+    setMsg('Starting camera...');
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    video.srcObject = stream;
+    await video.play();
+  } catch (e) {
+    setMsg('Camera blocked. In Safari tap the "aA" menu, then Website Settings, then Camera, then Allow. Reload and try again.');
+    return false;
+  }
+  try {
+    setMsg('Loading hand tracking (first time takes a few seconds)...');
+    const vision = await import(VISION_URL);
+    const fileset = await vision.FilesetResolver.forVisionTasks(WASM_URL);
+    const opts = delegate => ({
+      baseOptions: { modelAssetPath: MODEL_URL, delegate }, runningMode: 'VIDEO', numHands: 1,
+      minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5 });
+    try { landmarker = await vision.HandLandmarker.createFromOptions(fileset, opts('GPU')); }
+    catch (e) { landmarker = await vision.HandLandmarker.createFromOptions(fileset, opts('CPU')); }
+  } catch (e) {
+    setMsg('Could not load hand tracking. Check your internet connection and try again.');
+    return false;
+  }
+  camReady = true; setMsg('');
+  return true;
+}
+
+function toScreen(l) {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  const s = Math.max(W / vw, H / vh), ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
+  return { x: W - (ox + l.x * vw * s), y: oy + l.y * vh * s };   // mirrored like a selfie view
+}
+
+let lastVT = -1, lastTs = 0, lastTrack = 0;
+let rs = 0, longPeak = 0, armed = true, gauge = 0;
+
+function trackHand(now) {
+  if (!landmarker || video.readyState < 2 || !video.videoWidth) return;
+  if (video.currentTime === lastVT) return;
+  lastVT = video.currentTime;
+  let ts = now; if (ts <= lastTs) ts = lastTs + 1; lastTs = ts;
+  let res;
+  try { res = landmarker.detectForVideo(video, ts); } catch (e) { return; }
+  const lm = res && res.landmarks && res.landmarks[0];
+  const dt = Math.min(0.2, (now - lastTrack) / 1000); lastTrack = now;
+  if (!lm) {
+    if (now - aim.seen > 350) { aim.vis = false; hand = null; }
+    return;
+  }
+  if (!aim.vis) { longPeak = 0; armed = true; rs = 0; }   // fresh hand: recalibrate
+  aim.seen = now;
+  hand = lm.map(toScreen);
+
+  // aim: index fingertip, pushed a little further along the finger direction
+  const tip = hand[8], base = hand[5];
+  const tx = tip.x + (tip.x - base.x) * 0.4, ty = tip.y + (tip.y - base.y) * 0.4;
+  if (!aim.vis) { aim.x = tx; aim.y = ty; }
+  const d = Math.hypot(tx - aim.x, ty - aim.y);
+  const a = d > 70 ? 0.75 : d > 25 ? 0.5 : 0.28;
+  aim.x += (tx - aim.x) * a; aim.y += (ty - aim.y) * a;
+  aim.vis = true;
+  aimHist.push({ t: now, x: aim.x, y: aim.y });
+  while (aimHist.length && now - aimHist[0].t > 500) aimHist.shift();
+
+  // fire: thumb dropping toward the index base, relative to this hand's own open-thumb size
+  const vw = video.videoWidth, vh = video.videoHeight;
+  const dist = (p, q) => Math.hypot((p.x - q.x) * vw, (p.y - q.y) * vh);
+  const palm = dist(lm[0], lm[9]) || 1;
+  const r = dist(lm[4], lm[5]) / palm;
+  rs = rs ? rs * 0.4 + r * 0.6 : r;
+  longPeak = Math.max(rs, longPeak * (1 - 0.15 * dt));
+  const k = (+$('sens').value) / 100;
+  gauge = longPeak > 0 ? rs / longPeak : 1;
+  if (armed && longPeak > 0.25 && rs < k * longPeak) {
+    armed = false;
+    const p = aimAt(now - 90);
+    shoot(p.x, p.y);
+  } else if (!armed && rs > 0.84 * longPeak) {
+    armed = true;
+  }
+}
+function aimAt(t) {
+  for (let i = aimHist.length - 1; i >= 0; i--) if (aimHist[i].t <= t) return aimHist[i];
+  return aimHist[0] || { x: aim.x, y: aim.y };
+}
+
+// ---------- game logic ----------
+const KINDS = {
+  ghost: { emoji: '👻', pts: 1, glow: '#9fe8ff' },
+  bat:   { emoji: '🦇', pts: 2, glow: '#c79bff' },
+  gold:  { emoji: '👻', pts: 5, glow: '#ffd24a' },
+  cat:   { emoji: '🐈‍⬛', pts: -3, glow: null }
+};
+
+function spawn(ambient) {
+  const t = ROUND - G.timeLeft, ramp = 1 + (ambient ? 0 : t / ROUND) * 0.9;
+  const r = Math.random();
+  let type = 'ghost';
+  if (!ambient) { if (r < 0.17) type = 'bat'; else if (r < 0.26) type = 'cat'; else if (r < 0.31) type = 'gold'; }
+  const dir = Math.random() < 0.5 ? 1 : -1;
+  let rad = (type === 'bat' ? 32 : type === 'gold' ? 40 : 38 + Math.random() * 20) * SC;
+  let spd = type === 'bat' ? 240 + Math.random() * 120 : type === 'gold' ? 210 : type === 'cat' ? 120 : 90 + Math.random() * 70;
+  const lo = type === 'cat' ? 0.55 : 0.16, hi = type === 'cat' ? 0.86 : 0.78;
+  G.ents.push({
+    type, r: rad, x: dir > 0 ? -rad * 2 : W + rad * 2, baseY: H * (lo + Math.random() * (hi - lo)),
+    vx: dir * spd * SC * ramp, amp: (type === 'bat' ? 50 : 12 + Math.random() * 26) * SC,
+    ph: Math.random() * 6.28, freq: type === 'bat' ? 5 + Math.random() * 3 : 1.2 + Math.random() * 1.6, age: 0, y: 0
+  });
+}
+
+function burst(x, y, color, n = 18, spd = 260) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * 6.283, s = (0.3 + Math.random()) * spd;
+    G.parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.5 + Math.random() * 0.4, max: 0.9, color, size: 2 + Math.random() * 4 });
+  }
+}
+function pop(x, y, text, color) { G.pops.push({ x, y, text, color, life: 0.9 }); }
+
+function shoot(x, y) {
+  if (G.mode !== 'play') return;
+  if (G.reloadT > 0 || G.ammo <= 0) { sfx.empty(); return; }
+  G.ammo--; G.shots++; G.flash = 1; G.shotFx = 1;
+  sfx.shot();
+  let best = null, bd = 1e9;
+  for (const e of G.ents) {
+    if (e.dead) continue;
+    const d = Math.hypot(x - e.x, y - e.y);
+    if (d < e.r * 1.1 + 10 && d < bd) { best = e; bd = d; }
+  }
+  if (best) hitEnt(best, x, y);
+  else { G.combo = 0; burst(x, y, '#aab8d8', 6, 120); }
+  if (G.ammo === 0) { G.reloadT = 1.1; setTimeout(sfx.reload, 900); }
+}
+
+function hitEnt(e, x, y) {
+  e.dead = true;
+  const k = KINDS[e.type];
+  if (e.type === 'cat') {
+    G.score = Math.max(0, G.score - 3); G.combo = 0; G.shake = 0.5;
+    burst(e.x, e.y, '#ff5a6e', 22); pop(e.x, e.y - e.r, '-3', '#ff5a6e'); sfx.bad();
+    return;
+  }
+  G.hits++; G.combo++;
+  const mult = Math.min(5, 1 + Math.floor(G.combo / 3));
+  const gain = k.pts * mult;
+  G.score += gain;
+  if (e.type === 'gold') { G.timeLeft = Math.min(99, G.timeLeft + 2); pop(e.x, e.y - e.r - 24, '+2s', '#7CFFB2'); sfx.gold(); burst(e.x, e.y, '#ffd24a', 34, 340); }
+  else { sfx.hit(); burst(e.x, e.y, k.glow, 18); }
+  pop(e.x, e.y - e.r, '+' + gain, e.type === 'gold' ? '#ffd24a' : '#eaf6ff');
+}
+
+function startGame(input) {
+  G.input = input;
+  Object.assign(G, { score: 0, combo: 0, shots: 0, hits: 0, ammo: MAG, reloadT: 0, timeLeft: ROUND, spawnT: 0.4, ents: [], parts: [], pops: [], shake: 0, flash: 0 });
+  G.mode = 'count'; G.countT = 3.2; lastCount = 4;
+  $('ov').classList.add('hide');
+  if (input === 'touch') aim.vis = false;
+}
+let lastCount = 4;
+
+function endGame() {
+  G.mode = 'over'; sfx.end();
+  const newBest = G.score > G.best;
+  if (newBest) { G.best = G.score; store.set('ghosthunt_best', G.best); }
+  const acc = G.shots ? Math.round(G.hits / G.shots * 100) : 0;
+  $('ovTitle').textContent = "TIME'S UP";
+  $('ovSub').textContent = newBest ? 'New best score!' : 'Nice hunting.';
+  $('ovStats').innerHTML = `Score <b>${G.score}</b> &nbsp;·&nbsp; Best <b>${G.best}</b><br>Accuracy <b>${acc}%</b> &nbsp;·&nbsp; Ghosts hit <b>${G.hits}</b>`;
+  $('ovTips').style.display = 'none';
+  $('btnCam').textContent = camReady ? 'Play again (camera)' : 'Start with camera';
+  $('ov').classList.remove('hide');
+}
+
+function update(dt) {
+  if (G.mode === 'count') {
+    G.countT -= dt;
+    const n = Math.ceil(G.countT);
+    if (n !== lastCount && n >= 1 && n <= 3) { lastCount = n; sfx.tick(); }
+    if (G.countT <= 0) { G.mode = 'play'; sfx.go(); }
+  } else if (G.mode === 'play') {
+    G.timeLeft -= dt;
+    if (G.timeLeft <= 0) { G.timeLeft = 0; endGame(); }
+    if (G.reloadT > 0) { G.reloadT -= dt; if (G.reloadT <= 0) { G.reloadT = 0; G.ammo = MAG; } }
+    G.spawnT -= dt;
+    if (G.spawnT <= 0 && G.ents.length < 12) {
+      spawn(false);
+      G.spawnT = Math.max(0.32, 1.05 - (ROUND - G.timeLeft) * 0.012) * (0.7 + Math.random() * 0.6);
+    }
+  } else {
+    G.spawnT -= dt;
+    if (G.spawnT <= 0 && G.ents.length < 5) { spawn(true); G.spawnT = 1.6; }
+  }
+  for (const e of G.ents) {
+    e.age += dt; e.x += e.vx * dt; e.y = e.baseY + Math.sin(e.ph + e.age * e.freq) * e.amp;
+  }
+  G.ents = G.ents.filter(e => !e.dead && e.x > -e.r * 3 && e.x < W + e.r * 3);
+  for (const p of G.parts) { p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 320 * dt; p.vx *= 0.985; }
+  G.parts = G.parts.filter(p => p.life > 0);
+  for (const p of G.pops) { p.life -= dt; p.y -= 50 * dt; }
+  G.pops = G.pops.filter(p => p.life > 0);
+  G.shake = Math.max(0, G.shake - dt * 2); G.flash = Math.max(0, G.flash - dt * 6); G.shotFx = Math.max(0, G.shotFx - dt * 4);
+  // keep the crosshair visible in touch mode only while a finger/mouse is on it
+}
+
+// ---------- drawing ----------
+const stars = Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random() * 0.7, s: Math.random() * 1.6 + 0.4, p: Math.random() * 6 }));
+
+function drawBackdrop(t) {
+  if (G.input === 'camera' && camReady && video.videoWidth) {
+    const vw = video.videoWidth, vh = video.videoHeight, s = Math.max(W / vw, H / vh);
+    ctx.save(); ctx.translate(W, 0); ctx.scale(-1, 1);
+    ctx.drawImage(video, (W - vw * s) / 2, (H - vh * s) / 2, vw * s, vh * s);
+    ctx.restore();
+    ctx.fillStyle = 'rgba(6,8,24,0.55)'; ctx.fillRect(0, 0, W, H);
+  } else {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#070a1f'); g.addColorStop(0.7, '#141a45'); g.addColorStop(1, '#241a4a');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    for (const s of stars) { ctx.globalAlpha = 0.4 + 0.6 * Math.abs(Math.sin(t * 0.8 + s.p)); ctx.fillStyle = '#fff'; ctx.fillRect(s.x * W, s.y * H, s.s, s.s); }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#fff6d6'; ctx.shadowColor = '#fff6d6'; ctx.shadowBlur = 50;
+    ctx.beginPath(); ctx.arc(W * 0.82, H * 0.2, 46 * SC, 0, 6.283); ctx.fill(); ctx.shadowBlur = 0;
+    ctx.fillStyle = '#0b0d26';
+    ctx.beginPath(); ctx.moveTo(0, H);
+    for (let i = 0; i <= 12; i++) ctx.lineTo(W * i / 12, H * 0.9 - Math.sin(i * 1.3) * 22 * SC - (i % 3) * 8 * SC);
+    ctx.lineTo(W, H); ctx.fill();
+  }
+  const v = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.55)');
+  ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+}
+
+function drawEnt(e, t) {
+  const k = KINDS[e.type];
+  ctx.save(); ctx.translate(e.x, e.y);
+  if (e.type === 'cat') {
+    if (e.vx > 0) ctx.scale(-1, 1);
+    ctx.strokeStyle = 'rgba(124,255,178,.7)'; ctx.lineWidth = 3; ctx.setLineDash([8, 7]); ctx.lineDashOffset = -t * 20;
+    ctx.beginPath(); ctx.arc(0, 0, e.r * 1.05, 0, 6.283); ctx.stroke(); ctx.setLineDash([]);
+  } else {
+    ctx.shadowColor = k.glow; ctx.shadowBlur = e.type === 'gold' ? 36 + Math.sin(t * 8) * 10 : 18;
+  }
+  ctx.font = `${Math.round(e.r * 1.7)}px "Apple Color Emoji","Segoe UI Emoji",serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  if (e.type === 'gold') { ctx.filter = 'sepia(1) saturate(4) hue-rotate(5deg) brightness(1.2)'; }
+  ctx.fillText(k.emoji, 0, 0);
+  ctx.filter = 'none';
+  ctx.restore();
+}
+
+const BONES = [[0,1,2,3,4],[0,5,6,7,8],[5,9,13,17,0],[9,10,11,12],[13,14,15,16],[17,18,19,20]];
+function drawHand() {
+  if (!hand) return;
+  ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(124,255,178,.28)'; ctx.lineWidth = 3;
+  for (const b of BONES) { ctx.beginPath(); b.forEach((i, n) => n ? ctx.lineTo(hand[i].x, hand[i].y) : ctx.moveTo(hand[i].x, hand[i].y)); ctx.stroke(); }
+  ctx.strokeStyle = '#7CFFB2'; ctx.lineWidth = 5; ctx.shadowColor = '#7CFFB2'; ctx.shadowBlur = 14;
+  ctx.beginPath(); [5, 6, 7, 8].forEach((i, n) => n ? ctx.lineTo(hand[i].x, hand[i].y) : ctx.moveTo(hand[i].x, hand[i].y)); ctx.stroke();
+  ctx.strokeStyle = '#ffd24a'; ctx.shadowColor = '#ffd24a';
+  ctx.beginPath(); [2, 3, 4].forEach((i, n) => n ? ctx.lineTo(hand[i].x, hand[i].y) : ctx.moveTo(hand[i].x, hand[i].y)); ctx.stroke();
+  ctx.restore();
+}
+
+function drawCrosshair(t) {
+  if (!aim.vis) return;
+  const rr = 26 * Math.max(0.8, SC) * (1 + G.shotFx * 0.5);
+  ctx.save(); ctx.translate(aim.x, aim.y);
+  ctx.strokeStyle = G.flash > 0.3 ? '#ffffff' : '#7CFFB2'; ctx.fillStyle = ctx.strokeStyle;
+  ctx.shadowColor = '#7CFFB2'; ctx.shadowBlur = 16; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(0, 0, rr, 0, 6.283); ctx.stroke();
+  ctx.beginPath();
+  for (const [a, b] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) { ctx.moveTo(a * rr * 0.55, b * rr * 0.55); ctx.lineTo(a * rr * 1.45, b * rr * 1.45); }
+  ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, 3.5, 0, 6.283); ctx.fill();
+  if (G.flash > 0) { ctx.globalAlpha = G.flash * 0.6; ctx.beginPath(); ctx.arc(0, 0, rr * 2.2 * (1.3 - G.flash * 0.3), 0, 6.283); ctx.fill(); }
+  ctx.restore();
+}
+
+function drawHUD(t) {
+  const m = 26;
+  ctx.save(); ctx.textBaseline = 'top'; ctx.shadowColor = 'rgba(0,0,0,.7)'; ctx.shadowBlur = 8;
+  ctx.fillStyle = '#eaf6ff'; ctx.font = '800 54px -apple-system, system-ui, sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText(G.score, m, m - 4);
+  const mult = Math.min(5, 1 + Math.floor(G.combo / 3));
+  ctx.font = '700 22px -apple-system, system-ui, sans-serif'; ctx.fillStyle = mult > 1 ? '#ffd24a' : '#9fb2d6';
+  ctx.fillText(`x${mult}  combo ${G.combo}`, m, m + 56);
+  ctx.textAlign = 'center'; ctx.fillStyle = G.timeLeft < 10 ? '#ff6b7e' : '#eaf6ff';
+  ctx.font = '800 48px -apple-system, system-ui, sans-serif';
+  ctx.fillText(Math.ceil(G.timeLeft), W / 2, m - 4);
+  ctx.textAlign = 'right'; ctx.fillStyle = '#9fb2d6'; ctx.font = '700 20px -apple-system, system-ui, sans-serif';
+  ctx.fillText('BEST ' + Math.max(G.best, G.score), W - m, m + 6);
+  // ammo
+  ctx.shadowBlur = 0;
+  const bw = 16, bh = 34, gap = 9, total = MAG * bw + (MAG - 1) * gap, x0 = W / 2 - total / 2, y0 = H - m - bh;
+  for (let i = 0; i < MAG; i++) {
+    const full = i < G.ammo;
+    ctx.fillStyle = full ? '#ffd24a' : 'rgba(255,255,255,.18)';
+    ctx.beginPath(); ctx.roundRect(x0 + i * (bw + gap), y0, bw, bh, 6); ctx.fill();
+  }
+  if (G.reloadT > 0) {
+    ctx.fillStyle = '#ffd24a'; ctx.font = '800 22px -apple-system, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+    ctx.fillText('RELOADING', W / 2, y0 - 14);
+    ctx.fillStyle = 'rgba(255,255,255,.2)'; ctx.fillRect(W / 2 - 70, y0 - 8, 140, 4);
+    ctx.fillStyle = '#ffd24a'; ctx.fillRect(W / 2 - 70, y0 - 8, 140 * (1 - G.reloadT / 1.1), 4);
+  }
+  // thumb gauge (camera mode): shows how close your thumb drop is to firing
+  if (G.input === 'camera' && aim.vis) {
+    const gx = m, gy = H - m - 10, gw = 120, k = (+$('sens').value) / 100;
+    ctx.fillStyle = 'rgba(255,255,255,.18)'; ctx.fillRect(gx, gy, gw, 8);
+    ctx.fillStyle = gauge < k ? '#ff6b7e' : '#7CFFB2'; ctx.fillRect(gx, gy, gw * Math.min(1, gauge), 8);
+    ctx.fillStyle = '#fff'; ctx.fillRect(gx + gw * k - 1, gy - 4, 2, 16);
+    ctx.fillStyle = '#9fb2d6'; ctx.font = '600 13px -apple-system, system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+    ctx.fillText('THUMB', gx, gy - 8);
+  }
+  ctx.restore();
+}
+
+function drawCenterText(text, size, color, alpha = 1) {
+  ctx.save(); ctx.globalAlpha = alpha; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = `800 ${size}px -apple-system, system-ui, sans-serif`; ctx.fillStyle = color;
+  ctx.shadowColor = color; ctx.shadowBlur = 30; ctx.fillText(text, W / 2, H / 2); ctx.restore();
+}
+
+function draw(t) {
+  ctx.save();
+  if (G.shake > 0) ctx.translate((Math.random() - 0.5) * 18 * G.shake, (Math.random() - 0.5) * 18 * G.shake);
+  drawBackdrop(t);
+  for (const e of G.ents) drawEnt(e, t);
+  for (const p of G.parts) { ctx.globalAlpha = Math.max(0, p.life / p.max); ctx.fillStyle = p.color; ctx.fillRect(p.x, p.y, p.size, p.size); }
+  ctx.globalAlpha = 1;
+  for (const p of G.pops) {
+    ctx.globalAlpha = Math.min(1, p.life * 2); ctx.fillStyle = p.color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '800 34px -apple-system, system-ui, sans-serif'; ctx.fillText(p.text, p.x, p.y);
+  }
+  ctx.globalAlpha = 1;
+  if (G.input === 'camera') drawHand();
+  if (G.mode === 'play' || G.mode === 'count') {
+    drawHUD(t); drawCrosshair(t);
+    if (G.mode === 'count') { const n = Math.ceil(G.countT - 0.2); if (n >= 1 && n <= 3) drawCenterText(String(n), 150, '#7CFFB2'); }
+    if (G.mode === 'play' && G.timeLeft > ROUND - 1) drawCenterText('GO!', 120, '#ffd24a', (G.timeLeft - (ROUND - 1)));
+    if (G.input === 'camera' && !aim.vis) {
+      ctx.save(); ctx.textAlign = 'center'; ctx.font = '700 28px -apple-system, system-ui, sans-serif'; ctx.fillStyle = '#eaf6ff';
+      ctx.globalAlpha = 0.6 + 0.4 * Math.sin(t * 4); ctx.shadowColor = '#000'; ctx.shadowBlur = 10;
+      ctx.fillText('Show me your finger gun 👉', W / 2, H * 0.82); ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+
+// ---------- input ----------
+cv.addEventListener('pointerdown', e => {
+  e.preventDefault(); audioInit();
+  if (G.mode !== 'play') return;
+  if (G.input === 'touch') { aim.x = e.clientX; aim.y = e.clientY; aim.vis = true; shoot(e.clientX, e.clientY); }
+  else if (aim.vis) shoot(aim.x, aim.y);              // tap with your other hand fires at the crosshair
+});
+cv.addEventListener('pointermove', e => {
+  if (G.input === 'touch' && (G.mode === 'play' || G.mode === 'count')) { aim.x = e.clientX; aim.y = e.clientY; aim.vis = true; }
+});
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+$('sens').addEventListener('input', () => { $('sensV').textContent = $('sens').value + '%'; store.set('ghosthunt_sens', $('sens').value); });
+$('sens').value = store.get('ghosthunt_sens', 68); $('sensV').textContent = $('sens').value + '%';
+
+$('btnCam').addEventListener('click', async () => {
+  audioInit();
+  const b = $('btnCam'); b.disabled = true;
+  const ok = await initCamera();
+  b.disabled = false;
+  if (ok) startGame('camera');
+});
+$('btnTouch').addEventListener('click', () => { audioInit(); setMsg(''); startGame('touch'); });
+
+// ---------- main loop ----------
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (G.input === 'camera' && (G.mode === 'play' || G.mode === 'count')) trackHand(now);
+  update(dt); draw(now / 1000);
+  requestAnimationFrame(frame);
+}
+G.spawnT = 0.3;
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
