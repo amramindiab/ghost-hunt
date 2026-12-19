@@ -7,6 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#05060f">
 <title>Ghost Hunt - Finger Gun</title>
+<meta name="claude:search" content="A camera-controlled arcade shooter. Make a finger gun with your hand, point to aim and drop your thumb to fire at ghosts and bats flying across a night scene. Dark neon look with a 60 second timer and combo scoring. Also playable by touch.">
 <style>
   html, body { margin:0; height:100%; background:#05060f; overflow:hidden; touch-action:none;
     -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent;
@@ -151,7 +152,7 @@ async function initCamera() {
     video.srcObject = stream;
     await video.play();
   } catch (e) {
-    setMsg('Camera blocked. In Safari tap the "aA" menu, then Website Settings, then Camera, then Allow. Reload and try again.');
+    setMsg('Camera unavailable (' + (e && e.name || 'error') + '). If Safari asks, allow the camera. Otherwise this page is not allowed to use it.');
     return false;
   }
   try {
@@ -171,10 +172,10 @@ async function initCamera() {
   return true;
 }
 
+// The whole camera frame is stretched over the whole screen (no cropping),
+// so the edges of the screen are exactly the edges of what the camera sees.
 function toScreen(l) {
-  const vw = video.videoWidth, vh = video.videoHeight;
-  const s = Math.max(W / vw, H / vh), ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
-  return { x: W - (ox + l.x * vw * s), y: oy + l.y * vh * s };   // mirrored like a selfie view
+  return { x: W - l.x * W, y: l.y * H };   // mirrored like a selfie view
 }
 
 let lastVT = -1, lastTs = 0, lastTrack = 0;
@@ -202,7 +203,7 @@ function trackHand(now) {
   const tx = tip.x + (tip.x - base.x) * 0.4, ty = tip.y + (tip.y - base.y) * 0.4;
   if (!aim.vis) { aim.x = tx; aim.y = ty; }
   const d = Math.hypot(tx - aim.x, ty - aim.y);
-  const a = d > 70 ? 0.75 : d > 25 ? 0.5 : 0.28;
+  const a = d > 60 ? 0.9 : d > 20 ? 0.65 : 0.38;
   aim.x += (tx - aim.x) * a; aim.y += (ty - aim.y) * a;
   aim.vis = true;
   aimHist.push({ t: now, x: aim.x, y: aim.y });
@@ -353,11 +354,10 @@ const stars = Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.rand
 
 function drawBackdrop(t) {
   if (G.input === 'camera' && camReady && video.videoWidth) {
-    const vw = video.videoWidth, vh = video.videoHeight, s = Math.max(W / vw, H / vh);
     ctx.save(); ctx.translate(W, 0); ctx.scale(-1, 1);
-    ctx.drawImage(video, (W - vw * s) / 2, (H - vh * s) / 2, vw * s, vh * s);
+    ctx.drawImage(video, 0, 0, W, H);
     ctx.restore();
-    ctx.fillStyle = 'rgba(6,8,24,0.55)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(6,8,24,0.22)'; ctx.fillRect(0, 0, W, H);
   } else {
     const g = ctx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, '#070a1f'); g.addColorStop(0.7, '#141a45'); g.addColorStop(1, '#241a4a');
@@ -372,7 +372,7 @@ function drawBackdrop(t) {
     ctx.lineTo(W, H); ctx.fill();
   }
   const v = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
-  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.55)');
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.3)');
   ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
 }
 
