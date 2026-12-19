@@ -47,7 +47,7 @@
   <div class="tips" id="ovTips">
     <div>🤏 <b>One hand:</b> pinch thumb and index finger, then move to rotate</div>
     <div>🙌 <b>Two hands:</b> pinch both. Spread apart to zoom in, bring together to zoom out, twist to roll</div>
-    <div>🎯 Hold the match for a moment to lock it. 8 shapes, 60 seconds each.</div>
+    <div>🎯 Hold the match for a moment to lock it. 8 shapes, no timer. Take your time.</div>
     <div>👆 Touch mode: drag to rotate, two fingers to zoom and twist</div>
   </div>
   <button class="primary" id="btnCam">Start with camera</button>
@@ -71,6 +71,7 @@ function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2);
   W = window.innerWidth; H = window.innerHeight; SC = Math.min(W, H) / 700;
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 }
 addEventListener('resize', resize); resize();
@@ -273,7 +274,7 @@ function startGame(input) {
 }
 function finishLevel(ok) {
   G.mode = 'locked'; G.lockedT = 1.4; G.failed = !ok; G.flash = 1;
-  if (ok) { G.lastGain = 100 + Math.round(G.timeLeft * 4); G.score += G.lastGain; G.lockedCount++; sfx.lock(); burst(); } else { G.lastGain = 0; sfx.fail(); }
+  if (ok) { G.lastGain = 100; G.score += G.lastGain; G.lockedCount++; sfx.lock(); burst(); } else { G.lastGain = 0; sfx.fail(); }
 }
 function burst() {
   const cx = W / 2, cy = H / 2;
@@ -297,11 +298,9 @@ function update(dt) {
   if (G.mode === 'play') {
     applyGrabs();
     G.bannerT = Math.max(0, G.bannerT - dt);
-    G.timeLeft -= dt;
     G.err = matchError(G.shape, G.R, G.s, G.Rt, G.st);
     if (G.err < TOL) G.holdT += dt; else G.holdT = Math.max(0, G.holdT - dt * 2);
     if (G.holdT >= HOLD) finishLevel(true);
-    else if (G.timeLeft <= 0) { G.timeLeft = 0; finishLevel(false); }
   } else if (G.mode === 'locked') {
     G.lockedT -= dt;
     if (G.lockedT <= 0) { if (G.level + 1 >= SHAPES.length) endGame(); else startLevel(G.level + 1); }
@@ -400,7 +399,6 @@ function draw() {
     const m = 26;
     text(`LEVEL ${G.level + 1}/${SHAPES.length}`, m, m + 6, 22, '#a8c8e0', 'left', 700);
     text(G.shape.name.toUpperCase(), m, m + 40, 34, '#e6f6ff', 'left');
-    text(String(Math.ceil(G.timeLeft)), W / 2, m + 24, 52, G.timeLeft < 10 ? '#ff6b7e' : '#e6f6ff');
     text(String(G.score), W - m, m + 24, 44, '#ffb347', 'right');
     text('SCORE', W - m, m + 58, 15, '#a8c8e0', 'right', 700);
     // match meter
@@ -415,7 +413,7 @@ function draw() {
       ctx.globalAlpha = 1;
     }
     if (G.mode === 'locked') {
-      text(G.failed ? 'TIME UP' : 'LOCKED', W / 2, H * 0.14, 64, G.failed ? '#ff6b7e' : '#7dffb0');
+      text(G.failed ? 'SKIPPED' : 'LOCKED', W / 2, H * 0.14, 64, G.failed ? '#ffb347' : '#7dffb0');
       if (!G.failed) text('+' + G.lastGain, W / 2, H * 0.14 + 56, 34, '#ffb347');
     }
     if (G.input === 'camera' && !hands.length && G.mode === 'play') {
@@ -441,7 +439,7 @@ function draw() {
 function inSkip(x, y) { const s = SKIP(); return x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h; }
 cv.addEventListener('pointerdown', e => {
   e.preventDefault(); audioInit();
-  if (G.mode === 'play' && inSkip(e.clientX, e.clientY)) { finishLevel(false); G.timeLeft = Math.max(G.timeLeft, 0.1); return; }
+  if (G.mode === 'play' && inSkip(e.clientX, e.clientY)) { finishLevel(false); return; }
   if (G.input === 'touch' && G.mode === 'play') { ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); try { cv.setPointerCapture(e.pointerId); } catch (_) {} }
 });
 cv.addEventListener('pointermove', e => { if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
