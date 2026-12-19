@@ -148,9 +148,13 @@ async function initCamera() {
   try {
     setMsg('Starting camera...');
     stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+      video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 960 }, aspectRatio: { ideal: 4 / 3 } }, audio: false });
     video.srcObject = stream;
     await video.play();
+    try {   // ask for the widest view if the browser allows zoom control
+      const tr = stream.getVideoTracks()[0], cap = tr.getCapabilities ? tr.getCapabilities() : {};
+      if (cap.zoom) await tr.applyConstraints({ advanced: [{ zoom: cap.zoom.min }] });
+    } catch (e) {}
   } catch (e) {
     setMsg('Camera unavailable (' + (e && e.name || 'error') + '). If Safari asks, allow the camera. Otherwise this page is not allowed to use it.');
     return false;
@@ -199,8 +203,7 @@ function trackHand(now) {
   hand = lm.map(toScreen);
 
   // aim: index fingertip, pushed a little further along the finger direction
-  const tip = hand[8], base = hand[5];
-  const tx = tip.x + (tip.x - base.x) * 0.4, ty = tip.y + (tip.y - base.y) * 0.4;
+  const tx = hand[8].x, ty = hand[8].y;   // crosshair sits exactly on the fingertip
   if (!aim.vis) { aim.x = tx; aim.y = ty; }
   const d = Math.hypot(tx - aim.x, ty - aim.y);
   const a = d > 60 ? 0.9 : d > 20 ? 0.65 : 0.38;
@@ -357,7 +360,7 @@ function drawBackdrop(t) {
     ctx.save(); ctx.translate(W, 0); ctx.scale(-1, 1);
     ctx.drawImage(video, 0, 0, W, H);
     ctx.restore();
-    ctx.fillStyle = 'rgba(6,8,24,0.22)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(6,8,24,0.10)'; ctx.fillRect(0, 0, W, H);
   } else {
     const g = ctx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, '#070a1f'); g.addColorStop(0.7, '#141a45'); g.addColorStop(1, '#241a4a');
@@ -372,8 +375,20 @@ function drawBackdrop(t) {
     ctx.lineTo(W, H); ctx.fill();
   }
   const v = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
-  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.3)');
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.2)');
   ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+}
+
+const spriteCache = {};
+function getSprite(type) {
+  if (spriteCache[type]) return spriteCache[type];
+  const S = 160, c = document.createElement('canvas'); c.width = c.height = S;
+  const x = c.getContext('2d');
+  x.font = `${Math.round(S * 0.78)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
+  x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(KINDS[type].emoji, S / 2, S / 2 + S * 0.04);
+  if (type === 'gold') { x.globalCompositeOperation = 'source-atop'; x.fillStyle = 'rgba(255,185,20,0.6)'; x.fillRect(0, 0, S, S); }
+  return (spriteCache[type] = c);
 }
 
 function drawEnt(e, t) {
@@ -381,16 +396,17 @@ function drawEnt(e, t) {
   ctx.save(); ctx.translate(e.x, e.y);
   if (e.type === 'cat') {
     if (e.vx > 0) ctx.scale(-1, 1);
-    ctx.strokeStyle = 'rgba(124,255,178,.7)'; ctx.lineWidth = 3; ctx.setLineDash([8, 7]); ctx.lineDashOffset = -t * 20;
+    ctx.strokeStyle = 'rgba(124,255,178,.8)'; ctx.lineWidth = 3; ctx.setLineDash([8, 7]); ctx.lineDashOffset = -t * 20;
     ctx.beginPath(); ctx.arc(0, 0, e.r * 1.05, 0, 6.283); ctx.stroke(); ctx.setLineDash([]);
   } else {
-    ctx.shadowColor = k.glow; ctx.shadowBlur = e.type === 'gold' ? 36 + Math.sin(t * 8) * 10 : 18;
+    const g = ctx.createRadialGradient(0, 0, e.r * 0.2, 0, 0, e.r * 1.7);
+    g.addColorStop(0, k.glow); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalAlpha = e.type === 'gold' ? 0.5 + 0.2 * Math.sin(t * 8) : 0.3;
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, e.r * 1.7, 0, 6.283); ctx.fill();
+    ctx.globalAlpha = 1;
   }
-  ctx.font = `${Math.round(e.r * 1.7)}px "Apple Color Emoji","Segoe UI Emoji",serif`;
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  if (e.type === 'gold') { ctx.filter = 'sepia(1) saturate(4) hue-rotate(5deg) brightness(1.2)'; }
-  ctx.fillText(k.emoji, 0, 0);
-  ctx.filter = 'none';
+  const d = e.r * 2.1;
+  ctx.drawImage(getSprite(e.type), -d / 2, -d / 2, d, d);
   ctx.restore();
 }
 
