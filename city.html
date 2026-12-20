@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#04101c">
+<title>City Lab v1.1 | Form Studio</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<style>
+  :root { --bg:#04101c; --panel:rgba(6,22,36,.86); --line:rgba(95,227,255,.28); --cyan:#5fe3ff; --amber:#ffcf7a; --text:#e6f6ff; --dim:#9ab8cc; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--text); overflow:hidden; touch-action:none;
+    font-family:-apple-system,system-ui,"Segoe UI",Roboto,sans-serif; -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent; }
+  #map { position:fixed; inset:0; }
+  #fx { position:fixed; inset:0; pointer-events:none; z-index:5; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:14px; backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); box-shadow:0 10px 40px rgba(0,0,0,.45); }
+  .g { font:inherit; color:var(--text); background:rgba(255,255,255,.07); border:1px solid rgba(95,227,255,.3); border-radius:10px; padding:10px 14px; cursor:pointer;
+    background-image:conic-gradient(rgba(255,207,122,.45) calc(var(--dw,0) * 360deg), transparent 0); font-size:15px; font-weight:600; }
+  .g:active, .g.hit { background-color:rgba(255,207,122,.35); }
+  .g.primary { background-color:#e9c78b; color:#1a1206; border-color:#e9c78b; }
+  @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<canvas id="fx"></canvas>
+
+<style>
+  #bar { position:fixed; z-index:6; top:calc(10px + env(safe-area-inset-top)); left:calc(10px + env(safe-area-inset-left)); right:calc(10px + env(safe-area-inset-right));
+    display:flex; align-items:center; gap:8px; padding:8px 10px; flex-wrap:wrap; }
+  #brand { font:400 22px/1 Georgia,serif; color:#f8efd9; margin-right:6px; }
+  #brand small { font:600 11px -apple-system,system-ui,sans-serif; color:var(--dim); margin-left:6px; letter-spacing:.06em; }
+  #cityName { flex:1; min-width:120px; font-weight:700; color:var(--cyan); font-size:16px; }
+  #bar .g { padding:9px 12px; font-size:14px; }
+</style>
+<header id="bar" class="panel">
+  <div id="brand">City Lab<small id="ver">v1.1</small></div>
+  <div id="cityName">Choose a city</div>
+  <button class="g" id="bCities">Cities</button>
+  <button class="g" id="bMarks">Landmarks</button>
+  <button class="g" id="bHelp">Gestures</button>
+  <a class="g" id="bHome" href="./" style="text-decoration:none">Form Studio</a>
+</header>
+
+<style>
+  #sheet { position:fixed; z-index:7; left:50%; top:50%; transform:translate(-50%,-50%); width:min(92vw,980px); max-height:82dvh; overflow:auto; padding:16px; }
+  #sheet h2 { margin:0 0 4px; font:400 26px Georgia,serif; color:#f8efd9; }
+  #sheet p { margin:0 0 12px; color:var(--dim); font-size:14px; }
+  #grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(128px,1fr)); gap:8px; }
+  #grid .g { text-align:left; padding:10px 12px; }
+  #grid .g small { display:block; font-weight:500; color:var(--dim); font-size:12px; margin-top:2px; }
+  #sheetClose { margin-top:12px; }
+</style>
+<div id="sheet" class="panel" hidden>
+  <h2 id="sheetTitle">Cities</h2>
+  <p id="sheetSub">Point and hold, or pinch, to choose.</p>
+  <div id="grid"></div>
+  <button class="g" id="sheetClose">Close</button>
+</div>
+
+<style>
+  #info { position:fixed; z-index:6; right:calc(10px + env(safe-area-inset-right)); top:calc(84px + env(safe-area-inset-top)); bottom:calc(54px + env(safe-area-inset-bottom));
+    width:min(380px,40vw); padding:14px; display:flex; flex-direction:column; gap:8px; overflow:auto; }
+  #info[hidden] { display:none; }
+  #iKicker { font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:var(--amber); font-weight:700; }
+  #iName { margin:0; font:400 26px/1.1 Georgia,serif; color:#f8efd9; }
+  #iFacts { display:flex; flex-wrap:wrap; gap:6px; }
+  #iFacts span { font-size:12px; padding:4px 8px; border-radius:20px; background:rgba(95,227,255,.12); color:#cfeeff; }
+  #iImg { width:100%; max-height:190px; object-fit:cover; border-radius:10px; display:none; }
+  #iText { font-size:14px; line-height:1.45; color:#d8e9f3; margin:0; -webkit-user-select:text; user-select:text; }
+  #iAlt { display:flex; flex-wrap:wrap; gap:6px; }
+  #iAlt .g { font-size:12px; padding:6px 9px; }
+  #iLinks { font-size:13px; display:flex; gap:14px; flex-wrap:wrap; }
+  #iLinks a { color:var(--cyan); }
+  #iBtns { display:flex; gap:8px; margin-top:auto; padding-top:6px; }
+  #iBtns .g { flex:1; }
+  #iSrc { font-size:11px; color:#7f9bb0; }
+  @media (orientation:portrait) {
+    #info { left:calc(10px + env(safe-area-inset-left)); right:calc(10px + env(safe-area-inset-right)); width:auto; top:auto; height:44dvh; }
+  }
+</style>
+<aside id="info" class="panel" hidden>
+  <div id="iKicker">Selected building</div>
+  <h3 id="iName">—</h3>
+  <div id="iFacts"></div>
+  <img id="iImg" alt="">
+  <p id="iText"></p>
+  <div id="iAlt"></div>
+  <div id="iLinks"></div>
+  <div id="iSrc"></div>
+  <div id="iBtns"><button class="g primary" id="bIso">Isolate</button><button class="g" id="bClear">Close</button></div>
+</aside>
+
+<style>
+  #camBox { position:fixed; z-index:6; left:calc(10px + env(safe-area-inset-left)); bottom:calc(54px + env(safe-area-inset-bottom)); width:220px; aspect-ratio:4/3;
+    border-radius:12px; overflow:hidden; border:1px solid var(--line); background:#000; }
+  #camBox[hidden] { display:none; }
+  #vid { width:100%; height:100%; object-fit:contain; transform:scaleX(-1); display:block; }
+  #camFx { position:absolute; inset:0; width:100%; height:100%; }
+  #camBox.big { width:340px; }
+  @media (orientation:portrait) { #camBox { bottom:auto; top:calc(140px + env(safe-area-inset-top)); width:150px; } #camBox.big { width:240px; } }
+  #mode { position:fixed; z-index:6; left:50%; transform:translateX(-50%); bottom:calc(10px + env(safe-area-inset-bottom)); padding:8px 14px;
+    font-size:14px; font-weight:600; color:#cfeeff; white-space:nowrap; max-width:94vw; overflow:hidden; text-overflow:ellipsis; }
+  #mode b { color:var(--amber); }
+</style>
+<div id="camBox" hidden><video id="vid" playsinline muted autoplay></video><canvas id="camFx"></canvas></div>
+<div id="mode" class="panel">Touch: drag, pinch and twist the city · tap a building</div>
+
+<style>
+  #help { position:fixed; z-index:8; left:50%; top:50%; transform:translate(-50%,-50%); width:min(92vw,620px); max-height:86dvh; overflow:auto; padding:18px; }
+  #help h2 { margin:0 0 10px; font:400 26px Georgia,serif; color:#f8efd9; }
+  #help ul { margin:0 0 12px; padding-left:18px; line-height:1.6; font-size:15px; }
+  #help .row { display:flex; align-items:center; gap:10px; font-size:14px; color:var(--dim); margin:8px 0 14px; flex-wrap:wrap; }
+  #help a { color:var(--cyan); }
+</style>
+<div id="help" class="panel" hidden>
+  <h2>Gestures</h2>
+  <ul>
+    <li><b>Point</b> with your index finger to move the cursor.</li>
+    <li><b>Pinch quickly</b> (thumb + index, then let go) on a building to select it, or on a button to press it.</li>
+    <li><b>Hold</b> the cursor on any button to press it without pinching.</li>
+    <li><b>Pinch and move</b> one hand to drag the city. Turn your wrist while pinched to rotate it.</li>
+    <li><b>Pinch with both hands:</b> spread or squeeze to zoom, twist to rotate, move both up or down to tilt.</li>
+    <li>Open your hand to let go. If the camera loses your hand, the city simply stops.</li>
+    <li><b>Touch</b> also works: drag, pinch, twist, two-finger tilt, tap a building.</li>
+  </ul>
+  <div class="row">Pinch sensitivity <input type="range" id="sens" min="20" max="80" value="50"> <span id="sensV"></span></div>
+  <div class="row"><button class="g" id="bCamSize">Camera preview size</button></div>
+  <div class="row" style="font-size:12px">Map data © OpenStreetMap contributors, tiles by OpenFreeMap. Building info from OpenStreetMap and Wikipedia (CC BY-SA).</div>
+  <button class="g primary" id="helpClose">Got it</button>
+</div>
+
+<style>
+  #start { position:fixed; inset:0; z-index:9; display:flex; align-items:center; justify-content:center; padding:16px;
+    background:radial-gradient(ellipse at 50% 40%, rgba(4,16,28,.25), rgba(4,16,28,.92)); }
+  #start[hidden] { display:none; }
+  #start .card { max-width:560px; width:100%; padding:26px; text-align:center; }
+  #start h1 { margin:0; font:400 clamp(38px,8vw,64px)/1 Georgia,serif; color:#f8efd9; letter-spacing:-.02em; }
+  #start .sub { color:#b7d3e3; font-size:17px; line-height:1.45; margin:12px auto 20px; max-width:440px; }
+  #start .g { font-size:17px; padding:14px 22px; margin:4px; }
+  #msg { min-height:20px; color:#ffb4a8; font-size:14px; margin-top:10px; }
+  #start .ver { font-size:12px; color:#6f8ea4; margin-top:8px; }
+</style>
+<div id="start"><div class="card panel">
+  <h1>City Lab</h1>
+  <p class="sub">Fly over 30 real cities built from OpenStreetMap. Grab the city with your hands, pick any building, isolate it and read about it.</p>
+  <button class="g primary" id="bStartCam">Start with camera</button>
+  <button class="g" id="bStartTouch">Use touch</button>
+  <div id="msg"></div>
+  <div class="ver" id="startVer">City Lab v1.1</div>
+</div></div>
+
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script type="module">
+const VERSION = 'v1.1';
+const $ = id => document.getElementById(id);
+$('ver').textContent = VERSION; $('startVer').textContent = 'City Lab ' + VERSION;
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const store = { get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+
+// ---------- cities and landmarks (coordinates are [lng, lat]) ----------
+const L = (n, c, w) => ({ n, c, w: w || n });
+const CITIES = [
+  { n:'Cairo', k:'Egypt', c:[31.2357,30.0444], z:14.6, m:[L('Cairo Tower',[31.2243,30.0459]), L('Egyptian Museum',[31.2336,30.0478]), L('Mosque of Muhammad Ali',[31.2599,30.0287]), L('Al-Azhar Mosque',[31.2627,30.0457])] },
+  { n:'Giza', k:'Egypt', c:[31.1300,29.9800], z:15, m:[L('Great Pyramid of Giza',[31.1342,29.9792]), L('Great Sphinx of Giza',[31.1376,29.9753]), L('Grand Egyptian Museum',[31.1196,29.9946])] },
+  { n:'Dubai', k:'UAE', c:[55.2744,25.1972], z:15, m:[L('Burj Khalifa',[55.2744,25.1972]), L('Museum of the Future',[55.2818,25.2192]), L('Dubai Frame',[55.3003,25.2355]), L('Burj Al Arab',[55.1853,25.1412])] },
+  { n:'Abu Dhabi', k:'UAE', c:[54.4750,24.4128], z:15, m:[L('Sheikh Zayed Grand Mosque',[54.4750,24.4128]), L('Louvre Abu Dhabi',[54.3983,24.5337])] },
+  { n:'Doha', k:'Qatar', c:[51.5390,25.2955], z:15, m:[L('Museum of Islamic Art, Doha',[51.5390,25.2955]), L('National Museum of Qatar',[51.5490,25.2880])] },
+  { n:'Riyadh', k:'Saudi Arabia', c:[46.6800,24.7010], z:14.6, m:[L('Kingdom Centre',[46.6744,24.7113]), L('Al Faisaliyah Center',[46.6853,24.6904])] },
+  { n:'Istanbul', k:'Türkiye', c:[28.9784,41.0082], z:15, m:[L('Hagia Sophia',[28.9802,41.0086]), L('Blue Mosque',[28.9768,41.0054],'Sultan Ahmed Mosque'), L('Galata Tower',[28.9741,41.0256]), L('Süleymaniye Mosque',[28.9639,41.0162])] },
+  { n:'Athens', k:'Greece', c:[23.7275,37.9700], z:15.4, m:[L('Parthenon',[23.7267,37.9715]), L('Acropolis Museum',[23.7286,37.9685]), L('Temple of Olympian Zeus',[23.7331,37.9693],'Temple of Olympian Zeus, Athens')] },
+  { n:'Rome', k:'Italy', c:[12.4823,41.8955], z:14.8, m:[L('Colosseum',[12.4922,41.8902]), L('Pantheon',[12.4769,41.8986],'Pantheon, Rome'), L('Altare della Patria',[12.4831,41.8946],'Victor Emmanuel II Monument'), L("St. Peter's Basilica",[12.4539,41.9022])] },
+  { n:'Paris', k:'France', c:[2.3200,48.8590], z:14.4, m:[L('Eiffel Tower',[2.2945,48.8584]), L('Louvre Pyramid',[2.3358,48.8610]), L('Notre-Dame',[2.3499,48.8530],'Notre-Dame de Paris'), L('Centre Pompidou',[2.3522,48.8607]), L('Arc de Triomphe',[2.2950,48.8738]), L('Sacré-Cœur',[2.3431,48.8867],'Sacré-Cœur, Paris')] },
+  { n:'London', k:'UK', c:[-0.0980,51.5100], z:14.4, m:[L('The Shard',[-0.0865,51.5045]), L('Tower Bridge',[-0.0754,51.5055]), L('30 St Mary Axe',[-0.0803,51.5145]), L("St Paul's Cathedral",[-0.0984,51.5138]), L('Palace of Westminster',[-0.1248,51.4995])] },
+  { n:'Berlin', k:'Germany', c:[13.3900,52.5170], z:14.8, m:[L('Brandenburg Gate',[13.3777,52.5163]), L('Reichstag',[13.3762,52.5186],'Reichstag building'), L('Fernsehturm',[13.4094,52.5208],'Fernsehturm Berlin'), L('Berlin Cathedral',[13.4010,52.5191]), L('Jewish Museum',[13.3946,52.5021],'Jewish Museum Berlin')] },
+  { n:'Hamburg', k:'Germany', c:[9.9937,53.5480], z:15, m:[L('Elbphilharmonie',[9.9841,53.5413]), L('Hamburg City Hall',[9.9926,53.5507]), L('St. Michael’s Church',[9.9788,53.5482],"St. Michael's Church, Hamburg"), L('Chilehaus',[10.0012,53.5484])] },
+  { n:'Frankfurt', k:'Germany', c:[8.6800,50.1110], z:15.2, m:[L('Commerzbank Tower',[8.6740,50.1109]), L('Main Tower',[8.6720,50.1125]), L('Römer',[8.6821,50.1106]), L('Frankfurt Cathedral',[8.6855,50.1106]), L('European Central Bank',[8.7030,50.1098],'Seat of the European Central Bank')] },
+  { n:'Munich', k:'Germany', c:[11.5755,48.1374], z:15, m:[L('Frauenkirche',[11.5736,48.1386],'Frauenkirche, Munich'), L('BMW Headquarters',[11.5560,48.1770]), L('Olympiastadion',[11.5466,48.1731],'Olympiastadion (Munich)'), L('Allianz Arena',[11.6247,48.2188])] },
+  { n:'Madrid', k:'Spain', c:[-3.7038,40.4168], z:15, m:[L('Royal Palace',[-3.7143,40.4180],'Royal Palace of Madrid'), L('Puerta de Alcalá',[-3.6887,40.4200]), L('Torre de Cristal',[-3.6875,40.4780]), L('Santiago Bernabéu',[-3.6883,40.4531],'Santiago Bernabéu Stadium')] },
+  { n:'Barcelona', k:'Spain', c:[2.1700,41.3950], z:14.8, m:[L('Sagrada Família',[2.1744,41.4036]), L('Casa Batlló',[2.1649,41.3916]), L('Casa Milà',[2.1620,41.3954]), L('Torre Glòries',[2.1894,41.4034]), L('Barcelona Cathedral',[2.1762,41.3840])] },
+  { n:'New York', k:'USA', c:[-73.9857,40.7484], z:14.8, m:[L('Empire State Building',[-73.9857,40.7484]), L('Chrysler Building',[-73.9755,40.7516]), L('Flatiron Building',[-73.9897,40.7411]), L('One World Trade Center',[-74.0134,40.7127]), L('Guggenheim Museum',[-73.9590,40.7830],'Solomon R. Guggenheim Museum'), L('Statue of Liberty',[-74.0445,40.6892])] },
+  { n:'Chicago', k:'USA', c:[-87.6298,41.8810], z:15, m:[L('Willis Tower',[-87.6359,41.8789]), L('Marina City',[-87.6290,41.8882]), L('Aqua Tower',[-87.6197,41.8865],'Aqua (skyscraper)'), L('Cloud Gate',[-87.6233,41.8827])] },
+  { n:'Los Angeles', k:'USA', c:[-118.2550,34.0520], z:15, m:[L('Walt Disney Concert Hall',[-118.2498,34.0553]), L('U.S. Bank Tower',[-118.2546,34.0510],'U.S. Bank Tower (Los Angeles)'), L('Griffith Observatory',[-118.3004,34.1184]), L('Getty Center',[-118.4741,34.0780])] },
+  { n:'San Francisco', k:'USA', c:[-122.4000,37.7920], z:15, m:[L('Salesforce Tower',[-122.3972,37.7897]), L('Transamerica Pyramid',[-122.4028,37.7952]), L('Golden Gate Bridge',[-122.4783,37.8199])] },
+  { n:'Toronto', k:'Canada', c:[-79.3832,43.6450], z:15, m:[L('CN Tower',[-79.3871,43.6426]), L('Royal Ontario Museum',[-79.3948,43.6677])] },
+  { n:'Shanghai', k:'China', c:[121.5020,31.2370], z:15, m:[L('Shanghai Tower',[121.5055,31.2335]), L('Shanghai World Financial Center',[121.5078,31.2345]), L('Jin Mao Tower',[121.5056,31.2355]), L('Oriental Pearl Tower',[121.4998,31.2397]), L('The Bund',[121.4900,31.2400])] },
+  { n:'Hong Kong', k:'China', c:[114.1600,22.2810], z:15, m:[L('Bank of China Tower',[114.1615,22.2793],'Bank of China Tower (Hong Kong)'), L('HSBC Main Building',[114.1594,22.2803]), L('International Commerce Centre',[114.1602,22.3033])] },
+  { n:'Tokyo', k:'Japan', c:[139.7670,35.6812], z:14.6, m:[L('Tokyo Tower',[139.7454,35.6586]), L('Tokyo Skytree',[139.8107,35.7101]), L('Tokyo Metropolitan Government Building',[139.6921,35.6896]), L('Sensō-ji',[139.7967,35.7148])] },
+  { n:'Singapore', k:'Singapore', c:[103.8580,1.2850], z:15, m:[L('Marina Bay Sands',[103.8607,1.2834]), L('Esplanade',[103.8555,1.2898],'Esplanade – Theatres on the Bay'), L('Gardens by the Bay',[103.8636,1.2816])] },
+  { n:'Kuala Lumpur', k:'Malaysia', c:[101.7116,3.1579], z:15, m:[L('Petronas Towers',[101.7116,3.1579]), L('Merdeka 118',[101.7004,3.1416])] },
+  { n:'Agra', k:'India', c:[78.0421,27.1751], z:15.6, m:[L('Taj Mahal',[78.0421,27.1751]), L('Agra Fort',[78.0211,27.1795])] },
+  { n:'Thanjavur', k:'India', c:[79.1318,10.7828], z:16, m:[L('Brihadisvara Temple',[79.1318,10.7828])] },
+  { n:'Sydney', k:'Australia', c:[151.2120,-33.8590], z:15, m:[L('Sydney Opera House',[151.2153,-33.8568]), L('Sydney Harbour Bridge',[151.2108,-33.8523])] }
+];
+
+// ---------- map ----------
+const params = new URLSearchParams(location.search);
+const STYLE_URL = params.get('style') || 'https://tiles.openfreemap.org/styles/liberty';
+const start = CITIES[11];
+const map = new maplibregl.Map({ container:'map', style:STYLE_URL, center:start.c, zoom:start.z, pitch:60, bearing:-20, maxPitch:80,
+  attributionControl:{ compact:true }, antialias:true });
+window.__map = map;
+const EMPTY = { type:'FeatureCollection', features:[] };
+let symbolIds = [], ready = false;
+
+function restyle() {
+  const layers = map.getStyle().layers;
+  let bsrc = null, bsl = null;
+  symbolIds = [];
+  for (const ly of layers) {
+    if (ly.id.startsWith('fs-')) continue;
+    if (ly['source-layer'] === 'building' || /building/.test(ly.id)) {
+      if (!bsrc && ly.source) { bsrc = ly.source; bsl = ly['source-layer']; }
+      map.removeLayer(ly.id); continue;
+    }
+    try {
+      if (ly.type === 'background') map.setPaintProperty(ly.id, 'background-color', '#04101c');
+      else if (ly.type === 'fill') {
+        const water = /water|ocean|sea/.test(ly.id), green = /park|wood|grass|landcover|landuse|forest/.test(ly.id);
+        map.setPaintProperty(ly.id, 'fill-color', water ? '#062a46' : green ? '#0a2629' : '#0a1a28');
+        map.setPaintProperty(ly.id, 'fill-opacity', water ? 1 : 0.65);
+      } else if (ly.type === 'line') {
+        const water = /water|river|canal/.test(ly.id);
+        const road = /road|highway|street|bridge|tunnel|motorway|trunk|primary|secondary|tertiary|minor|service|path|track|rail|transit/.test(ly.id);
+        map.setPaintProperty(ly.id, 'line-color', water ? '#0c3d62' : road ? '#1d6585' : '#173448');
+        map.setPaintProperty(ly.id, 'line-opacity', road ? 0.8 : 0.5);
+      } else if (ly.type === 'symbol') {
+        symbolIds.push(ly.id);
+        map.setPaintProperty(ly.id, 'text-color', '#cfeeff');
+        map.setPaintProperty(ly.id, 'text-halo-color', '#04101c');
+        map.setPaintProperty(ly.id, 'text-halo-width', 1.4);
+        map.setPaintProperty(ly.id, 'icon-opacity', 0.5);
+      }
+    } catch (e) {}
+  }
+  if (!bsrc && map.getSource('openmaptiles')) { bsrc = 'openmaptiles'; bsl = 'building'; }
+  const firstSym = symbolIds.find(id => map.getLayer(id));
+  map.addSource('fs-world', { type:'geojson', data:{ type:'Feature', properties:{}, geometry:{ type:'Polygon', coordinates:[[[-180,-85],[180,-85],[180,85],[-180,85],[-180,-85]]] } } });
+  map.addLayer({ id:'fs-dim', type:'fill', source:'fs-world', paint:{ 'fill-color':'#020812', 'fill-opacity':0 } }, firstSym);
+  const H = ['coalesce', ['get','render_height'], ['get','height'], 8];
+  const B = ['coalesce', ['get','render_min_height'], ['get','min_height'], 0];
+  if (bsrc) {
+    const bl = { id:'fs-bld', type:'fill-extrusion', source:bsrc, minzoom:12.5, filter:['!=', ['get','hide_3d'], true], paint:{
+      'fill-extrusion-color':['interpolate', ['linear'], H, 0,'#123247', 25,'#1b5674', 70,'#2a93b8', 160,'#64d6f2', 300,'#b4f2ff'],
+      'fill-extrusion-height':H, 'fill-extrusion-base':B, 'fill-extrusion-opacity':0.9 } };
+    if (bsl) bl['source-layer'] = bsl;
+    map.addLayer(bl, firstSym);
+  }
+  map.addSource('fs-sel', { type:'geojson', data:EMPTY });
+  map.addLayer({ id:'fs-sel-ext', type:'fill-extrusion', source:'fs-sel', paint:{ 'fill-extrusion-color':'#ffcf7a', 'fill-extrusion-height':H, 'fill-extrusion-base':B, 'fill-extrusion-opacity':0.96 } });
+  map.addLayer({ id:'fs-sel-line', type:'line', source:'fs-sel', paint:{ 'line-color':'#ffe6b0', 'line-width':2.5 } });
+  ready = true;
+}
+map.on('style.load', restyle);
+
+// ---------- selection, isolation, info ----------
+let sel = null, iso = false, marker = null, lastUser = 0;
+const markUser = () => { lastUser = performance.now(); };
+map.on('dragstart', markUser); map.on('rotatestart', markUser); map.on('pitchstart', markUser); map.on('zoomstart', e => { if (e.originalEvent) markUser(); });
+
+function buildingAt(pt, r = 10) {
+  if (!map.getLayer('fs-bld')) return null;
+  const f = map.queryRenderedFeatures([[pt.x - r, pt.y - r], [pt.x + r, pt.y + r]], { layers:['fs-bld'] });
+  if (!f.length) return null;
+  const top = f[0];
+  let parts = [top];
+  if (top.id !== undefined && top.id !== null) {
+    const same = map.queryRenderedFeatures({ layers:['fs-bld'] }).filter(g => g.id === top.id);
+    if (same.length) parts = same;
+  }
+  return parts.map(g => ({ type:'Feature', properties:g.properties, geometry:g.geometry }));
+}
+function bboxOf(feats) {
+  let a = [180, 90, -180, -90];
+  const walk = c => { if (typeof c[0] === 'number') { a = [Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.max(a[2], c[0]), Math.max(a[3], c[1])]; } else c.forEach(walk); };
+  feats.forEach(f => walk(f.geometry.coordinates));
+  return a;
+}
+function poiNameNear(pt) {
+  const f = map.queryRenderedFeatures([[pt.x - 34, pt.y - 34], [pt.x + 34, pt.y + 34]]).filter(g => g.sourceLayer === 'poi' && (g.properties.name || g.properties['name:en']));
+  if (!f.length) return null;
+  const p = f[0].properties;
+  return p['name:en'] || p.name_en || p.name;
+}
+
+function select(feats, opts = {}) {
+  clearMarker();
+  const bb = bboxOf(feats);
+  const center = [(bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2];
+  const h = Math.max(...feats.map(f => +f.properties.render_height || +f.properties.height || 0));
+  sel = { feats, bb, center, h, name: opts.name || null, wiki: opts.wiki || null, city: opts.city || null };
+  map.getSource('fs-sel').setData({ type:'FeatureCollection', features:feats });
+  sfx.select();
+  showInfo();
+}
+function selectPoint(mark, city) {
+  clearSelection(false);
+  const el = document.createElement('div'); el.className = 'pulse';
+  marker = new maplibregl.Marker({ element:el }).setLngLat(mark.c).addTo(map);
+  sel = { feats:[], bb:null, center:mark.c, h:0, name:mark.n, wiki:mark.w, city };
+  sfx.select(); showInfo();
+}
+function clearMarker() { if (marker) { marker.remove(); marker = null; } }
+function clearSelection(hide = true) {
+  if (iso) setIsolate(false);
+  sel = null; clearMarker();
+  if (map.getSource('fs-sel')) map.getSource('fs-sel').setData(EMPTY);
+  if (hide) $('info').hidden = true;
+}
+function selectAt(pt) {
+  const feats = buildingAt(pt);
+  if (feats) select(feats, { name: poiNameNear(pt) });
+  else if (sel && !iso) clearSelection();
+}
+
+function setIsolate(on) {
+  if (!sel) return;
+  iso = on;
+  if (map.getLayer('fs-bld')) map.setPaintProperty('fs-bld', 'fill-extrusion-opacity', on ? 0.07 : 0.9);
+  map.setPaintProperty('fs-dim', 'fill-opacity', on ? 0.6 : 0);
+  for (const id of symbolIds) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'none' : 'visible');
+  $('bIso').textContent = on ? 'Show city' : 'Isolate';
+  if (on) {
+    const pad = Math.min(innerWidth, innerHeight) * 0.18;
+    const right = innerWidth > innerHeight ? Math.min(400, innerWidth * 0.4) + pad : pad;
+    const bottom = innerWidth > innerHeight ? pad : innerHeight * 0.46;
+    if (sel.bb) map.fitBounds([[sel.bb[0], sel.bb[1]], [sel.bb[2], sel.bb[3]]], { padding:{ top:pad + 60, left:pad, right, bottom }, pitch:58, bearing:map.getBearing(), maxZoom:18.3, duration: reduced.matches ? 0 : 1400 });
+    else map.flyTo({ center:sel.center, zoom:17, pitch:58, duration: reduced.matches ? 0 : 1400 });
+    sfx.iso();
+  }
+}
+
+const wikiCache = new Map();
+async function getJSON(url) {
+  if (wikiCache.has(url)) return wikiCache.get(url);
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 7000);
+  try { const r = await fetch(url, { signal:ctl.signal }); if (!r.ok) throw new Error(r.status); const j = await r.json(); wikiCache.set(url, j); return j; }
+  finally { clearTimeout(t); }
+}
+const summary = title => getJSON('https://en.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(title.replace(/ /g, '_')));
+const nearby = ([lng, lat]) => getJSON(`https://en.wikipedia.org/w/api.php?action=query&list=geosearch&gscoord=${lat}|${lng}&gsradius=150&gslimit=6&format=json&origin=*`);
+
+let infoToken = 0;
+async function showInfo(forcedTitle) {
+  const s = sel; if (!s) return;
+  const tok = ++infoToken;
+  $('info').hidden = false;
+  $('iKicker').textContent = s.city ? 'Landmark · ' + s.city : 'Selected building';
+  $('iName').textContent = forcedTitle || s.name || (s.wiki ? s.wiki : 'Building');
+  const facts = [];
+  if (s.h > 0) { facts.push('Height ≈ ' + Math.round(s.h) + ' m'); facts.push('≈ ' + Math.max(1, Math.round(s.h / 3.5)) + ' floors'); }
+  facts.push(s.center[1].toFixed(4) + ', ' + s.center[0].toFixed(4));
+  $('iFacts').innerHTML = facts.map(f => `<span>${f}</span>`).join('');
+  $('iImg').style.display = 'none'; $('iText').textContent = 'Looking up this building…'; $('iAlt').innerHTML = ''; $('iSrc').textContent = '';
+  const osm = `https://www.openstreetmap.org/?mlat=${s.center[1].toFixed(6)}&mlon=${s.center[0].toFixed(6)}#map=19/${s.center[1].toFixed(6)}/${s.center[0].toFixed(6)}`;
+  const links = [`<a href="${osm}" target="_blank" rel="noopener">OpenStreetMap</a>`];
+  $('iLinks').innerHTML = links.join('');
+  $('bIso').textContent = iso ? 'Show city' : 'Isolate';
+  $('bIso').disabled = !s.bb;
+  let title = forcedTitle || s.wiki, alts = [];
+  try {
+    if (!title) {
+      const g = await nearby(s.center);
+      const list = (g.query && g.query.geosearch) || [];
+      const want = (s.name || '').toLowerCase();
+      const match = want && list.find(a => a.title.toLowerCase().includes(want) || want.includes(a.title.toLowerCase()));
+      const pick = match || list.find(a => a.dist < 70);
+      title = pick && pick.title;
+      alts = list.filter(a => a.title !== title).slice(0, 4).map(a => a.title);
+    }
+    if (tok !== infoToken) return;
+    if (!title) {
+      $('iText').textContent = s.h > 0 ? 'No Wikipedia article is linked to this spot. The height and footprint come from OpenStreetMap.' : 'No details found for this spot.';
+      $('iSrc').textContent = 'Source: OpenStreetMap contributors.';
+    } else {
+      const w = await summary(title);
+      if (tok !== infoToken) return;
+      $('iName').textContent = w.title || title;
+      $('iText').textContent = w.extract || '';
+      if (w.thumbnail && w.thumbnail.source) { $('iImg').src = w.thumbnail.source; $('iImg').style.display = 'block'; }
+      const page = w.content_urls && w.content_urls.desktop && w.content_urls.desktop.page;
+      if (page) $('iLinks').innerHTML = `<a href="${page}" target="_blank" rel="noopener">Wikipedia</a>` + links.join('');
+      $('iSrc').textContent = 'Text: Wikipedia (CC BY-SA). Footprint and height: OpenStreetMap contributors.' + (s.wiki || forcedTitle ? '' : ' Article matched by location, so check it is the right building.');
+    }
+    if (alts.length) {
+      $('iAlt').innerHTML = '<span style="font-size:12px;color:#9ab8cc;width:100%">Other articles nearby:</span>';
+      for (const a of alts) { const b = document.createElement('button'); b.className = 'g'; b.textContent = a; b.onclick = () => showInfo(a); $('iAlt').append(b); }
+    }
+  } catch (e) {
+    if (tok !== infoToken) return;
+    $('iText').textContent = 'Could not reach Wikipedia right now. The footprint and height still come from OpenStreetMap.';
+  }
+}
+
+// ---------- city and landmark sheets ----------
+let city = null, sheetMode = null;
+function openSheet(mode) {
+  sheetMode = mode; $('help').hidden = true;
+  const grid = $('grid'); grid.innerHTML = '';
+  if (mode === 'cities') {
+    $('sheetTitle').textContent = 'Cities'; $('sheetSub').textContent = 'Point and hold, or pinch, to fly there.';
+    for (const c of CITIES) { const b = document.createElement('button'); b.className = 'g'; b.innerHTML = `${c.n}<small>${c.k}</small>`; b.onclick = () => { closeSheet(); flyCity(c); }; grid.append(b); }
+  } else {
+    const c = city || start;
+    $('sheetTitle').textContent = 'Landmarks · ' + c.n; $('sheetSub').textContent = 'Fly to a landmark and select it.';
+    for (const m of c.m) { const b = document.createElement('button'); b.className = 'g'; b.textContent = m.n; b.onclick = () => { closeSheet(); flyMark(m, c); }; grid.append(b); }
+  }
+  $('sheet').hidden = false;
+}
+function closeSheet() { $('sheet').hidden = true; sheetMode = null; }
+function flyCity(c) {
+  city = c; $('cityName').textContent = c.n + ' · ' + c.k; clearSelection();
+  map.flyTo({ center:c.c, zoom:c.z, pitch:60, bearing:-20, duration: reduced.matches ? 0 : 3000, essential:true });
+  sfx.fly();
+}
+function flyMark(m, c) {
+  if (city !== c) { city = c; $('cityName').textContent = c.n + ' · ' + c.k; }
+  clearSelection();
+  map.flyTo({ center:m.c, zoom:16.8, pitch:62, bearing:map.getBearing(), duration: reduced.matches ? 0 : 2600, essential:true });
+  sfx.fly();
+  let done = false;
+  const finish = () => {
+    if (done) return; done = true;
+    const pt = map.project(m.c);
+    const feats = buildingAt(pt, 14);
+    if (feats) select(feats, { name:m.n, wiki:m.w, city:c.n }); else selectPoint(m, c.n);
+  };
+  map.once('moveend', () => { map.once('idle', finish); setTimeout(finish, 3500); });
+}
+$('bCities').onclick = () => sheetMode === 'cities' ? closeSheet() : openSheet('cities');
+$('bMarks').onclick = () => sheetMode === 'marks' ? closeSheet() : openSheet('marks');
+$('sheetClose').onclick = closeSheet;
+$('bHelp').onclick = () => { closeSheet(); $('help').hidden = !$('help').hidden; };
+$('helpClose').onclick = () => { $('help').hidden = true; };
+$('bIso').onclick = () => setIsolate(!iso);
+$('bClear').onclick = () => clearSelection();
+$('bCamSize').onclick = () => $('camBox').classList.toggle('big');
+map.on('click', e => selectAt(e.point));
+
+// ---------- sound ----------
+let actx = null;
+function audioInit() { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (e) {} }
+function tone(f, d, type = 'sine', v = 0.08, to = 0, delay = 0) {
+  if (!actx) return; const t = actx.currentTime + delay, o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t); if (to) o.frequency.exponentialRampToValueAtTime(to, t + d);
+  g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + d + 0.02);
+}
+const sfx = {
+  select() { tone(660, 0.09, 'triangle'); tone(990, 0.12, 'sine', 0.07, 0, 0.06); },
+  iso() { [440, 660, 880].forEach((f, i) => tone(f, 0.16, 'triangle', 0.07, 0, i * 0.06)); },
+  fly() { tone(300, 0.5, 'sine', 0.05, 900); },
+  press() { tone(820, 0.06, 'square', 0.04); },
+  grab() { tone(520, 0.06, 'triangle', 0.06, 760); }
+};
+
+// ---------- camera + hand tracking ----------
+const VISION_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
+const WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
+const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const video = $('vid');
+let landmarker = null, handsOn = false, hands = [], prevHands = [], lastSeen = 0, lastVT = -1, lastTs = 0, lastDetect = 0;
+
+async function startCamera() {
+  const msg = t => { $('msg').textContent = t; };
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { msg('The camera needs a secure (https) page.'); return false; }
+  try {
+    msg('Starting camera…');
+    const stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:'user' }, audio:false });
+    video.srcObject = stream; await video.play();
+    try { const tr = stream.getVideoTracks()[0], cap = tr.getCapabilities ? tr.getCapabilities() : {}; if (cap.zoom) await tr.applyConstraints({ advanced:[{ zoom:cap.zoom.min }] }); } catch (e) {}
+  } catch (e) { msg('Camera unavailable (' + (e && e.name || 'error') + '). Allow the camera in Safari, reload, or use touch.'); return false; }
+  try {
+    msg('Loading hand tracking (a few seconds the first time)…');
+    const vision = await import(VISION_URL);
+    const fileset = await vision.FilesetResolver.forVisionTasks(WASM_URL);
+    const opts = d => ({ baseOptions:{ modelAssetPath:MODEL_URL, delegate:d }, runningMode:'VIDEO', numHands:2,
+      minHandDetectionConfidence:0.4, minHandPresenceConfidence:0.4, minTrackingConfidence:0.4 });
+    try { landmarker = await vision.HandLandmarker.createFromOptions(fileset, opts('GPU')); }
+    catch (e) { landmarker = await vision.HandLandmarker.createFromOptions(fileset, opts('CPU')); }
+  } catch (e) { msg('Could not load hand tracking. Check the connection, or use touch.'); return false; }
+  msg(''); handsOn = true; $('camBox').hidden = false; sizeCamBox();
+  return true;
+}
+function sizeCamBox() { if (video.videoWidth) $('camBox').style.aspectRatio = video.videoWidth + ' / ' + video.videoHeight; }
+video.addEventListener('resize', sizeCamBox);
+
+// hand landmarks -> screen control space (mirrored; inner area of the camera maps to the whole screen for easy reach)
+const REACH = 0.12;
+function toCtl(l) {
+  return { x: clamp(((1 - l.x) - REACH) / (1 - 2 * REACH), 0, 1) * innerWidth, y: clamp((l.y - REACH) / (1 - 2 * REACH), 0, 1) * innerHeight };
+}
+const sens = () => +$('sens').value / 100;
+function ingest(list, now) {
+  if (!list.length) { if (now - lastSeen > 260) { hands = []; prevHands = []; } return; }
+  lastSeen = now;
+  const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
+  const dist = (p, q) => Math.hypot((p.x - q.x) * vw, (p.y - q.y) * vh);
+  const closeT = 0.22 + sens() * 0.22, openT = closeT + 0.2;
+  const nh = [];
+  for (const lm of list.slice(0, 2)) {
+    const s = lm.map(toCtl);
+    const palm = dist(lm[0], lm[9]) || 1, r = dist(lm[4], lm[8]) / palm;
+    let prev = null, bd = innerWidth * 0.3;
+    for (const p of prevHands) { const d = Math.hypot(p.s[0].x - s[0].x, p.s[0].y - s[0].y); if (d < bd) { bd = d; prev = p; } }
+    const pinch = prev && prev.pinch ? r < openT : r < closeT;
+    const pp = { x:(s[4].x + s[8].x) / 2, y:(s[4].y + s[8].y) / 2 };
+    const rawA = Math.atan2(s[9].y - s[0].y, s[9].x - s[0].x);
+    const a = prev ? prev.a + angDelta(rawA, prev.a) * 0.4 : rawA;      // smoothed wrist angle
+    const spp = prev && prev.pinch && pinch ? { x: prev.pp.x * 0.35 + pp.x * 0.65, y: prev.pp.y * 0.35 + pp.y * 0.65 } : pp;
+    nh.push({ s, r, pinch, pp:spp, a, tip:s[8] });
+  }
+  hands = nh; prevHands = nh;
+}
+const angDelta = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+const angDelta2 = (a, b) => Math.atan2(Math.sin(2 * (a - b)), Math.cos(2 * (a - b))) / 2;
+
+// One-Euro filter for the pointing cursor
+const cur = { x:innerWidth / 2, y:innerHeight / 2, vis:false, dx:0, dy:0, hist:[] };
+const alphaOf = (cut, dt) => 1 / (1 + 1 / (2 * Math.PI * cut * dt));
+function filterCursor(tx, ty, dt, now) {
+  dt = clamp(dt, 0.008, 0.1);
+  if (!cur.vis) { cur.x = tx; cur.y = ty; cur.dx = cur.dy = 0; cur.vis = true; }
+  const ad = alphaOf(1, dt);
+  cur.dx += ((tx - cur.x) / dt - cur.dx) * ad; cur.dy += ((ty - cur.y) / dt - cur.dy) * ad;
+  const a = alphaOf(1.6 + 0.025 * Math.hypot(cur.dx, cur.dy), dt);
+  cur.x += (tx - cur.x) * a; cur.y += (ty - cur.y) * a;
+  cur.hist.push({ t:now, x:cur.x, y:cur.y }); while (cur.hist.length && now - cur.hist[0].t > 600) cur.hist.shift();
+}
+const cursorAt = t => { for (let i = cur.hist.length - 1; i >= 0; i--) if (cur.hist[i].t <= t) return cur.hist[i]; return cur.hist[0] || cur; };
+
+// ---------- gesture controller ----------
+let prevN = 0, p1 = null, p2 = null, tap = null, dw = { el:null, t:0 }, modeTxt = '';
+const TAP_MS = 380, TAP_MOVE = () => Math.min(innerWidth, innerHeight) * 0.035;
+function two(P) {
+  const [a, b] = P[0].pp.x <= P[1].pp.x ? [P[0], P[1]] : [P[1], P[0]];
+  return { d:Math.hypot(b.pp.x - a.pp.x, b.pp.y - a.pp.y), a:Math.atan2(b.pp.y - a.pp.y, b.pp.x - a.pp.x), mx:(a.pp.x + b.pp.x) / 2, my:(a.pp.y + b.pp.y) / 2 };
+}
+function uiAt(pt) { const el = document.elementFromPoint(pt.x, pt.y); return el && el.closest('.g'); }
+function overUI(pt) { const el = document.elementFromPoint(pt.x, pt.y); return el && el.closest('.panel'); }
+function press(el) { sfx.press(); el.classList.add('hit'); setTimeout(() => el.classList.remove('hit'), 180); el.click(); }
+function tapAt(pt) {
+  const el = uiAt(pt);
+  if (el) press(el);
+  else if (!overUI(pt)) selectAt(pt);
+}
+function control(now, dt) {
+  // cursor: pinch point of a pinching hand, otherwise the index fingertip of the first hand
+  const P = hands.filter(h => h.pinch);
+  const lead = P[0] || hands[0];
+  if (lead) { const t = P[0] ? P[0].pp : lead.tip; filterCursor(t.x, t.y, dt, now); } else cur.vis = false;
+  const n = Math.min(2, P.length);
+  if (n !== prevN) {
+    if (prevN === 1 && n === 0 && tap && hands.length && now - tap.t < TAP_MS && tap.moved < TAP_MOVE()) tapAt(tap.pt);
+    tap = null;
+    if (n === 1) { p1 = { x:P[0].pp.x, y:P[0].pp.y, a:P[0].a }; tap = { t:now, pt:{ ...cursorAt(now - 110) }, moved:0 }; sfx.grab(); }
+    if (n === 2) { p2 = two(P); tap = null; }
+    prevN = n;
+  } else if (n === 1) {
+    const h = P[0], dx = h.pp.x - p1.x, dy = h.pp.y - p1.y;
+    if (Math.hypot(dx, dy) < Math.min(innerWidth, innerHeight) * 0.25) {
+      if (tap) tap.moved += Math.hypot(dx, dy);
+      const dragging = !tap || tap.moved >= TAP_MOVE() || now - tap.t >= TAP_MS;
+      if (dragging && !overUI(tap ? tap.pt : h.pp)) {
+        tap = null;
+        map.panBy([-dx * 1.8, -dy * 1.8], { duration:0, animate:false });
+        const da = angDelta(h.a, p1.a);
+        if (Math.abs(da) < 0.25) map.setBearing(map.getBearing() + da * 57.3 * 0.8);
+        markUser();
+      }
+    }
+    p1 = { x:h.pp.x, y:h.pp.y, a:h.a };
+  } else if (n === 2) {
+    const t = two(P), ratio = t.d / Math.max(1, p2.d);
+    if (p2.d > 30 && ratio > 0.75 && ratio < 1.33 && Math.hypot(t.mx - p2.mx, t.my - p2.my) < innerHeight * 0.2) {
+      map.setZoom(clamp(map.getZoom() + Math.log2(ratio) * 1.5, 2, 19.5));
+      map.setBearing(map.getBearing() + angDelta2(t.a, p2.a) * 57.3);
+      map.setPitch(clamp(map.getPitch() - (t.my - p2.my) * 0.22, 0, 80));
+      markUser();
+    }
+    p2 = t;
+  }
+  // dwell to press buttons
+  const el = (cur.vis && n === 0) ? uiAt(cur) : null;
+  if (el !== dw.el) { if (dw.el) dw.el.style.removeProperty('--dw'); dw = { el, t:0 }; }
+  if (el) { dw.t += dt; el.style.setProperty('--dw', clamp(dw.t / 0.8, 0, 1)); if (dw.t >= 0.8) { press(el); dw.t = -0.7; el.style.removeProperty('--dw'); } }
+  // status line
+  let txt;
+  if (!hands.length) txt = 'Show your hand to the camera · touch also works';
+  else if (n === 2) txt = '<b>Two hands</b> · spread to zoom · twist to rotate · move up or down to tilt';
+  else if (n === 1) txt = tap ? '<b>Pinch</b> · let go now to select, or move to drag' : '<b>Dragging the city</b> · turn your wrist to rotate · open hand to let go';
+  else txt = '<b>Pointing</b> · pinch on a building to select · hold on a button to press it';
+  if (txt !== modeTxt) { modeTxt = txt; $('mode').innerHTML = txt; }
+}
+
+// ---------- overlay drawing ----------
+const fx = $('fx'), fctx = fx.getContext('2d'), camFx = $('camFx'), cctx = camFx.getContext('2d');
+function sizeCanvas(c, w, h) { const d = Math.min(devicePixelRatio || 1, 2); if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = Math.round(w * d); c.height = Math.round(h * d); } c.getContext('2d').setTransform(d, 0, 0, d, 0, 0); }
+const BONES = [[0,1,2,3,4],[0,5,6,7,8],[5,9,13,17,0],[9,10,11,12],[13,14,15,16],[17,18,19,20]];
+function drawOverlay(now) {
+  sizeCanvas(fx, innerWidth, innerHeight); fctx.clearRect(0, 0, innerWidth, innerHeight);
+  if (!handsOn) return;
+  fctx.lineCap = 'round'; fctx.lineJoin = 'round';
+  for (const h of hands) {
+    fctx.strokeStyle = 'rgba(95,227,255,.28)'; fctx.lineWidth = 2;
+    for (const b of BONES) { fctx.beginPath(); b.forEach((i, k) => k ? fctx.lineTo(h.s[i].x, h.s[i].y) : fctx.moveTo(h.s[i].x, h.s[i].y)); fctx.stroke(); }
+  }
+  const P = hands.filter(h => h.pinch);
+  if (P.length === 2) {
+    fctx.setLineDash([8, 8]); fctx.strokeStyle = '#ffcf7a'; fctx.lineWidth = 2;
+    fctx.beginPath(); fctx.moveTo(P[0].pp.x, P[0].pp.y); fctx.lineTo(P[1].pp.x, P[1].pp.y); fctx.stroke(); fctx.setLineDash([]);
+    for (const h of P) { fctx.fillStyle = 'rgba(255,207,122,.5)'; fctx.beginPath(); fctx.arc(h.pp.x, h.pp.y, 16, 0, 6.283); fctx.fill(); }
+  }
+  if (cur.vis) {
+    const pin = P.length >= 1;
+    fctx.shadowColor = pin ? '#ffcf7a' : '#5fe3ff'; fctx.shadowBlur = 14;
+    fctx.strokeStyle = pin ? '#ffcf7a' : '#5fe3ff'; fctx.lineWidth = 3;
+    fctx.beginPath(); fctx.arc(cur.x, cur.y, pin ? 14 : 22, 0, 6.283); fctx.stroke();
+    if (pin) { fctx.fillStyle = 'rgba(255,207,122,.45)'; fctx.fill(); }
+    fctx.shadowBlur = 0; fctx.fillStyle = '#fff'; fctx.beginPath(); fctx.arc(cur.x, cur.y, 3, 0, 6.283); fctx.fill();
+  }
+  // camera preview skeleton (in camera space, mirrored like the preview)
+  const box = $('camBox'); if (box.hidden) return;
+  const bw = box.clientWidth, bh = box.clientHeight; sizeCanvas(camFx, bw, bh); cctx.clearRect(0, 0, bw, bh);
+  cctx.strokeStyle = '#5fe3ff'; cctx.lineWidth = 1.5;
+  for (const h of lastRaw) { for (const b of BONES) { cctx.beginPath(); b.forEach((i, k) => { const x = (1 - h[i].x) * bw, y = h[i].y * bh; k ? cctx.lineTo(x, y) : cctx.moveTo(x, y); }); cctx.stroke(); } }
+}
+let lastRaw = [];
+
+// ---------- main loop ----------
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (handsOn) {
+    if (landmarker && video.readyState >= 2 && video.currentTime !== lastVT && now - lastDetect >= 28) {
+      lastVT = video.currentTime; lastDetect = now;
+      let ts = now; if (ts <= lastTs) ts = lastTs + 1; lastTs = ts;
+      try { const res = landmarker.detectForVideo(video, ts); lastRaw = (res && res.landmarks) || []; ingest(lastRaw, now); } catch (e) {}
+    }
+    control(now, dt);
+  }
+  // slow orbit around an isolated building when nobody is steering
+  if (iso && ready && !reduced.matches && !map.isMoving() && now - lastUser > 2500 && !hands.some(h => h.pinch)) map.setBearing(map.getBearing() + dt * 7);
+  drawOverlay(now);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------- start ----------
+$('sens').value = store.get('citylab_sens', 50); $('sensV').textContent = $('sens').value + '%';
+$('sens').oninput = () => { $('sensV').textContent = $('sens').value + '%'; store.set('citylab_sens', $('sens').value); };
+function begin() { $('start').hidden = true; openSheet('cities'); }
+$('bStartCam').onclick = async () => { audioInit(); $('bStartCam').disabled = true; const ok = await startCamera(); $('bStartCam').disabled = false; if (ok) begin(); };
+$('bStartTouch').onclick = () => { audioInit(); begin(); };
+addEventListener('pointerdown', audioInit, { once:true });
+document.addEventListener('gesturestart', e => e.preventDefault());
+
+// test hooks
+window.__city = { selectAt, setIsolate, flyCity, flyMark, CITIES, feed:(list, now) => { lastRaw = list; ingest(list, now); control(now, 1/60); }, state:() => ({ sel:!!sel, iso, prevN, hands:hands.length, mode:modeTxt, zoom:map.getZoom(), bearing:map.getBearing(), center:map.getCenter() }), enableHands:() => { handsOn = true; } };
+</script>
+<style>
+  .pulse { width:22px; height:22px; border-radius:50%; background:#ffcf7a; box-shadow:0 0 0 0 rgba(255,207,122,.7); animation:pulse 1.6s infinite; }
+  @keyframes pulse { to { box-shadow:0 0 0 26px rgba(255,207,122,0); } }
+  .maplibregl-ctrl-attrib { background:rgba(4,16,28,.7)!important; color:#9ab8cc!important; } .maplibregl-ctrl-attrib a { color:#bfe0f0!important; }
+</style>
+</body>
+</html>
